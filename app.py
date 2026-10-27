@@ -4,12 +4,43 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import io
 import base64
+import json
+import sqlite3
+from pathlib import Path
+
 from flask import Flask, jsonify, request, render_template
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "backend" / "db" / "users.db"
+
+#setup db for user info
+conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+sqliteHandler = conn.cursor()
+sqliteHandler.execute("""
+    CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT unique not null,
+        name TEXT not null,
+        email TEXT unique,
+        choice_word TEXT
+    )
+""")
+#todo make a shares db
 
 app = Flask(__name__)
 
 # In-memory store for user profiles and server-side shares
+sqliteHandler.execute("SELECT * FROM users")
+rows = sqliteHandler.fetchall()
+columns = [desc[0] for desc in sqliteHandler.description]
+
+# 3. Build dictionary keyed by user_id
 USER_STORE = {}
+for row in rows:
+  # Map each column name to its value for the current row
+  row_data = dict(zip(columns, row))
+  # Remove user_id from the inner dictionary if you want it only as the outer key
+  user_id = row_data.pop("user_id")
+  USER_STORE[user_id] = row_data
 WIDTH, HEIGHT = 200, 70
 NUM_GROUPS = 8  # The system uses 8 distinct basis matrix groups for combinatorial complexity[cite: 4]
 
@@ -29,7 +60,7 @@ def register():
     data = request.json
     name = data.get('name')
     email = data.get('email')
-    user_id = data.get('user_id')
+    user_id = int(data.get('user_id'))
     choice_word = data.get('choice_word', 'deneb')
     
     if not user_id or not name or not choice_word:
@@ -72,6 +103,12 @@ def register():
         # Only Share 4 is transmitted to the client for local secure storage[cite: 4, 11]
         client_shares[f"group_{i}"] = base64.b64encode(s4.tobytes()).decode('utf-8')
 
+    #todo save server_shares
+    user_info = (name, email, user_id, choice_word)
+    sqliteHandler.execute("INSERT INTO users (name, email, user_id, choice_word) VALUES (?,?,?,?)", user_info)
+
+    print(USER_STORE)
+    #todo only db usage
     USER_STORE[user_id] = {
         "name": name,
         "email": email,
@@ -93,8 +130,10 @@ def auth_challenge():
     3. Tracks the "golden" combination (Share1 ^ Share2 ^ Share3) which successfully reveals the text when combined with Share 4[cite: 21, 23].
     """
     data = request.json
-    user_id = data.get('user_id')
-    
+    user_id = int(data.get('user_id'))
+
+    print(USER_STORE)
+    #todo grab from db
     if user_id not in USER_STORE:
         return jsonify({"error": "User ID not found. Please register first."}), 404
         
@@ -167,7 +206,7 @@ def verify():
     Compares the user's selected image indices across both rounds against the server's expected answer pattern[cite: 8].
     """
     data = request.json
-    user_id = data.get('user_id')
+    user_id = int(data.get('user_id'))
     submitted_rounds = data.get('selected_indices', [])
     
     if user_id not in USER_STORE:

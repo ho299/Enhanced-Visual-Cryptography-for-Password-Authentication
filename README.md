@@ -7,11 +7,11 @@ This app will create visual cryptography shares for testing password authenticat
 
 ## Local Testing Setup
 
-TODO
+git clone the repo
+run pip install flask
 
-### Prerequisites
+go to http://localhost:5000
 
-TODO
 
 ### Project structure (12 APR 2026)
 
