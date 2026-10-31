@@ -7,8 +7,9 @@ import base64
 import json
 import sqlite3
 from pathlib import Path
+import ast
 
-from flask import Flask, jsonify, request, render_template
+from flask import Flask, jsonify, request, render_template, redirect, url_for
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "backend" / "db" / "users.db"
@@ -21,12 +22,71 @@ sqliteHandler.execute("""
         user_id TEXT unique not null,
         name TEXT not null,
         email TEXT unique,
-        choice_word TEXT
+        choice_word TEXT,
+        server_shares array,
+        expected_patterns TEXT
     )
 """)
-#todo make a shares db
+
+def load_user_store(db_connection):
+    """
+    Fetches all profiles from the SQLite database, parses the serialized 
+    JSON text blocks, rebuilds the original NumPy arrays, and populates USER_STORE.
+    """
+    cursor = db_connection.cursor()
+    
+    cursor.execute("SELECT * FROM users")
+    rows = cursor.fetchall()
+    print("rows: ", rows)
+    columns = [desc[0] for desc in cursor.description]
+
+    store = {}
+    
+    for row in rows:
+        row_data = dict(zip(columns, row))
+        
+        # Cast the user_id back to an integer to match how Flask handles it in the routes
+        user_id = int(row_data.pop("user_id"))
+        
+        # 2. Extract and rebuild the nested NumPy dictionary from the text blob
+        raw_shares = row_data.get("server_shares")
+        numpy_shares = {}
+        
+        if raw_shares:
+            try:
+                parsed_json = json.loads(raw_shares)
+                for group, shares in parsed_json.items():
+                    numpy_shares[group] = {
+                        "s1": np.array(shares["s1"], dtype=np.uint8),
+                        "s2": np.array(shares["s2"], dtype=np.uint8),
+                        "s3": np.array(shares["s3"], dtype=np.uint8),
+                    }
+            except (json.JSONDecodeError, TypeError, KeyError) as e:
+                print(f"Warning: Failed to reconstruct array matrix for user {user_id}: {e}")
+                numpy_shares = {} # Fallback to empty if row is corrupted or old
+        
+        row_data["server_shares"] = numpy_shares
+        store[user_id] = row_data
+        
+    return store
+
+def sharesToBinary(arr):
+    out = io.BytesIO()
+    np.save(out,arr)
+    out.seek(0)
+    return sqlite3.Binary(out.read())
+
+def binaryToShares(binary):
+    out = io.BytesIO(binary)
+    out.seek(0)
+    return np.load(out)
+
 
 app = Flask(__name__)
+
+sqlite3.register_adapter(np.ndarray, sharesToBinary)
+sqlite3.register_converter("array",binaryToShares)
+
 
 # In-memory store for user profiles and server-side shares
 sqliteHandler.execute("SELECT * FROM users")
@@ -45,8 +105,16 @@ WIDTH, HEIGHT = 200, 70
 NUM_GROUPS = 8  # The system uses 8 distinct basis matrix groups for combinatorial complexity[cite: 4]
 
 @app.route('/')
-def index():
-    return render_template('index.html')
+def redirectToSignup():
+    return redirect(url_for('signupRender'))
+
+@app.route('/signup')
+def signupRender():
+    return render_template('signup.html')
+
+@app.route('/signin')
+def signinRender():
+    return render_template('signin.html')
 
 @app.route('/register', methods=['POST'])
 def register():
@@ -104,17 +172,28 @@ def register():
         client_shares[f"group_{i}"] = base64.b64encode(s4.tobytes()).decode('utf-8')
 
     #todo save server_shares
-    user_info = (name, email, user_id, choice_word)
-    sqliteHandler.execute("INSERT INTO users (name, email, user_id, choice_word) VALUES (?,?,?,?)", user_info)
+    # print("server_shares: ", server_shares)
+    serializable_shares = {}
+    for group, shares in server_shares.items():
+        serializable_shares[group] = {
+            "s1": shares["s1"].tolist(),
+            "s2": shares["s2"].tolist(),
+            "s3": shares["s3"].tolist()
+        }
+    shares_json = json.dumps(serializable_shares)
 
-    print(USER_STORE)
+    # 2. FIX: Align tuple variables to EXACTLY match the SQL query columns below
+    user_info = (name, email, user_id, choice_word, shares_json)
+    sqliteHandler.execute("INSERT INTO users (name, email, user_id, choice_word, server_shares) VALUES (?,?,?,?,?)", user_info)
+
+    # print(USER_STORE)
     #todo only db usage
-    USER_STORE[user_id] = {
-        "name": name,
-        "email": email,
-        "choice_word": choice_word,
-        "server_shares": server_shares
-    }
+    # USER_STORE[user_id] = {
+    #     "name": name,
+    #     "email": email,
+    #     "choice_word": choice_word,
+    #     "server_shares": server_shares
+    # }
     
     return jsonify({
         "message": f"Registration successful! Secret shares generated for word '{choice_word}'.",
@@ -129,9 +208,10 @@ def auth_challenge():
     2. Randomly selects challenge combinations to create 2 rounds of 16 images each (32 total)[cite: 6, 7].
     3. Tracks the "golden" combination (Share1 ^ Share2 ^ Share3) which successfully reveals the text when combined with Share 4[cite: 21, 23].
     """
+    
     data = request.json
     user_id = int(data.get('user_id'))
-
+    USER_STORE = load_user_store(conn)
     print(USER_STORE)
     #todo grab from db
     if user_id not in USER_STORE:
@@ -191,8 +271,10 @@ def auth_challenge():
                 
         rounds_challenges.append(round_challenges)
         expected_patterns.append(round_expected)
+    updateUser = (json.dumps(expected_patterns), user_id)
+    sqliteHandler.execute("UPDATE users SET expected_patterns = ? WHERE user_id = ?",updateUser)
 
-    USER_STORE[user_id]["expected_patterns"] = expected_patterns
+    # USER_STORE[user_id]["expected_patterns"] = expected_patterns
     
     return jsonify({
         "rounds": rounds_challenges,
@@ -205,6 +287,7 @@ def verify():
     Verification Phase:
     Compares the user's selected image indices across both rounds against the server's expected answer pattern[cite: 8].
     """
+    USER_STORE = load_user_store(conn)
     data = request.json
     user_id = int(data.get('user_id'))
     submitted_rounds = data.get('selected_indices', [])
@@ -213,9 +296,12 @@ def verify():
         return jsonify({"status": "fail", "message": "User not found"}), 404
         
     expected_rounds = USER_STORE[user_id].get("expected_patterns", [[], []])
-    
+    converted_expected = ast.literal_eval(expected_rounds)
+    print("compare below")
+    print(converted_expected, type(converted_expected))
+    print(submitted_rounds, type(submitted_rounds))
     match = True
-    for sub, exp in zip(submitted_rounds, expected_rounds):
+    for sub, exp in zip(submitted_rounds, converted_expected):
         if set(sub) != set(exp):
             match = False
             break

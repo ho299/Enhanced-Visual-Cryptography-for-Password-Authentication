@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Visual Cryptography Authentication System</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; background: #eef2f7; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        .container { background: #fff; padding: 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 560px; }
+        h2 { color: #333; margin-top: 0; text-align: center; }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; color: #666; font-size: 14px; }
+        input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; }
+        button { width: 100%; padding: 10px; background: #007BFF; border: none; color: white; border-radius: 5px; font-size: 16px; cursor: pointer; margin-top: 10px; }
+        button:hover { background: #0056b3; }
+        .switch-link { text-align: center; margin-top: 15px; font-size: 14px; color: #007BFF; cursor: pointer; }
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 15px; max-height: 380px; overflow-y: auto; }
+        .challenge-box { border: 2px solid #ddd; border-radius: 4px; padding: 4px; cursor: pointer; text-align: center; background: #fafafa; }
+        .challenge-box.selected { border-color: #28a745; background: #e8f5e9; }
+        .challenge-box canvas { width: 100%; height: auto; display: block; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- SIGN UP VIEW -->
+    <div id="signup-section">
+        <h2>Sign Up (Registration)</h2>
+        <div class="form-group">
+            <label>Full Name</label>
+            <input type="text" id="regName" placeholder="Enter your name">
+        </div>
+        <div class="form-group">
+            <label>Email Address</label>
+            <input type="email" id="regEmail" placeholder="Enter your email">
+        </div>
+        <div class="form-group">
+            <label>Unique User ID</label>
+            <input type="text" id="regId" placeholder="Choose a unique ID">
+        </div>
+        <div class="form-group">
+            <label>Your Choice Word</label>
+            <input type="text" id="regWord" placeholder="e.g., deneb">
+        </div>
+        <button onclick="registerUser()">Register</button>
+        <div class="switch-link" onclick="switchView('login')">Already have an account? Log in</div>
+    </div>
+</div>
+
+<script>
+    let currentRoundsData = [];
+    let currentRoundIndex = 0;
+    let selectedIndicesPerRound = [[], []];
+    const WIDTH = 200;
+    const HEIGHT = 70;
+    let activeUserId = "";
+
+    function switchView(view) {
+        document.getElementById('signup-section').classList.add('hidden');
+        document.getElementById('login-section').classList.add('hidden');
+        document.getElementById('challenge-section').classList.add('hidden');
+        
+        if (view === 'signup') {
+            document.getElementById('signup-section').classList.remove('hidden');
+        } else if (view === 'login') {
+            document.getElementById('login-section').classList.remove('hidden');
+        }
+    }
+
+    async function registerUser() {
+        const name = document.getElementById('regName').value;
+        const email = document.getElementById('regEmail').value;
+        const user_id = document.getElementById('regId').value;
+        const choice_word = document.getElementById('regWord').value;
+
+        if (!name || !email || !user_id || !choice_word) {
+            alert('Please fill out all fields including your choice word.');
+            return;
+        }
+
+        const response = await fetch('/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, email, user_id, choice_word })
+        });
+
+        const data = await response.json();
+        if (data.error) {
+            alert(data.error);
+        } else {
+            // Save only Share 4 (for all 8 groups) securely to browser local storage[cite: 4, 11]
+            localStorage.setItem('client_shares_' + user_id, JSON.stringify(data.client_shares));
+            alert(data.message);
+            window.location.href = '/signin';
+            // switchView('login');
+        }
+    }
+
+    async function startAuthentication() {
+        activeUserId = document.getElementById('loginId').value;
+        if (!activeUserId) {
+            alert('Please enter your User ID.');
+            return;
+        }
+
+        const localSharesJson = localStorage.getItem('client_shares_' + activeUserId);
+        if (!localSharesJson) {
+            alert('No local secret shares found on this device! Please register first.');
+            return;
+        }
+
+        const response = await fetch('/auth/challenge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user_id: activeUserId })
+        });
+
+        const data = await response.json();
+        if (data.error) {
+            alert(data.error);
+            return;
+        }
+
+        currentRoundsData = data.rounds;
+        currentRoundIndex = 0;
+        selectedIndicesPerRound = [[], []];
+
+        document.getElementById('login-section').classList.add('hidden');
+        document.getElementById('challenge-section').classList.remove('hidden');
+        
+        renderCurrentRound(data.choice_word);
+    }
+
+    async function renderCurrentRound(choiceWord) {
+        const grid = document.getElementById('imageGrid');
+        grid.innerHTML = '';
+        
+        document.getElementById('roundTitle').innerText = `Authentication Challenge (Round ${currentRoundIndex + 1} of 2)`;
+        document.getElementById('challengeInstruction').innerText = `Click images revealing your choice word ('${choiceWord}').`;
+        
+        if (currentRoundIndex === 1) {
+            document.getElementById('nextRoundBtn').innerText = 'Complete Login';
+        } else {
+            document.getElementById('nextRoundBtn').innerText = 'Next Round';
+        }
+
+        const challenges = currentRoundsData[currentRoundIndex];
+        const clientSharesObj = JSON.parse(localStorage.getItem('client_shares_' + activeUserId));
+
+        // Iterate through each challenge image and perform client-side XOR overlay[cite: 7, 11]
+        for (const item of challenges) {
+            const div = document.createElement('div');
+            div.className = 'challenge-box';
+            
+            const canvas = document.createElement('canvas');
+            canvas.width = WIDTH;
+            canvas.height = HEIGHT;
+            const ctx = canvas.getContext('2d');
+            
+            const img = new Image();
+            img.src = item.image;
+            await new Promise((resolve) => { img.onload = resolve; });
+            
+            ctx.drawImage(img, 0, 0);
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const pixels = imgData.data;
+            
+            // Match the challenge group to the correct locally stored client share (Share 4)[cite: 4, 11]
+            const groupKey = 'group_' + item.group;
+            const shareB64 = clientSharesObj[groupKey];
+            
+            if (shareB64) {
+                const binaryString = atob(shareB64);
+                const shareBytes = new Uint8Array(binaryString.length);
+                for (let i = 0; i < binaryString.length; i++) {
+                    shareBytes[i] = binaryString.charCodeAt(i);
+                }
+
+                // Pixel-wise XOR overlay between challenge image and client's Share 4[cite: 7, 11]
+                let pixelIdx = 0;
+                for (let i = 0; i < pixels.length; i += 4) {
+                    const challengePixel = pixels[i]; 
+                    const decodedVal = challengePixel ^ shareBytes[pixelIdx]; 
+                    
+                    pixels[i]     = decodedVal; 
+                    pixels[i + 1] = decodedVal; 
+                    pixels[i + 2] = decodedVal; 
+                    
+                    pixelIdx++;
+                }
+                ctx.putImageData(imgData, 0, 0);
+            }
+            
+            div.appendChild(canvas);
+            
+            // Handle user selection click event
+            div.onclick = () => {
+                div.classList.toggle('selected');
+                let currentSelections = selectedIndicesPerRound[currentRoundIndex];
+                if (currentSelections.includes(item.id)) {
+                    selectedIndicesPerRound[currentRoundIndex] = currentSelections.filter(id => id !== item.id);
+                } else {
+                    currentSelections.push(item.id);
+                }
+            };
+            grid.appendChild(div);
+        }
+    }
+
+    async function handleRoundSubmission() {
+        if (currentRoundIndex === 0) {
+            // Move to round 2
+            currentRoundIndex++;
+            renderCurrentRound(document.getElementById('challengeInstruction').innerText.match(/'([^']+)'/)[1]);
+        } else {
+            // Submit both rounds for final server verification
+            const response = await fetch('/auth/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    user_id: activeUserId, 
+                    selected_indices: selectedIndicesPerRound 
+                })
+            });
+
+            const result = await response.json();
+            alert(result.message);
+            if (result.status === 'success') {
+                location.reload();
+            }
+        }
+    }
+</script>
+
+</body>
+</html>
