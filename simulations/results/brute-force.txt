@@ -1,0 +1,16 @@
+Generated: 11/3/2026
+Actual challenge rounds: 2
+Images per round: [16, 16]
+Expected golden selections per round: [2, 2]
+
+RESULTS
+=======================================================
+{
+    "attack": "Random subset selection",
+    "trials": 1000000,
+    "successes": 1,
+    "failures": 999999,
+    "success_rate_percent": 0.0001,
+    "failure_rate_percent": 99.9999,
+    "average_images_selected": 8.0
+}
