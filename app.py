@@ -185,6 +185,7 @@ def register():
     # 2. FIX: Align tuple variables to EXACTLY match the SQL query columns below
     user_info = (name, email, user_id, choice_word, shares_json)
     sqliteHandler.execute("INSERT INTO users (name, email, user_id, choice_word, server_shares) VALUES (?,?,?,?,?)", user_info)
+    conn.commit()
 
     # print(USER_STORE)
     #todo only db usage
@@ -273,6 +274,7 @@ def auth_challenge():
         expected_patterns.append(round_expected)
     updateUser = (json.dumps(expected_patterns), user_id)
     sqliteHandler.execute("UPDATE users SET expected_patterns = ? WHERE user_id = ?",updateUser)
+    conn.commit()
 
     # USER_STORE[user_id]["expected_patterns"] = expected_patterns
     
