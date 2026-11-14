@@ -48,8 +48,7 @@
     let currentRoundsData = [];
     let currentRoundIndex = 0;
     let selectedIndicesPerRound = [[], []];
-    const WIDTH = 200;
-    const HEIGHT = 70;
+    let currentMode = '';
     let activeUserId = "";
 
     function switchView(view) {
@@ -114,6 +113,19 @@
             return;
         }
 
+        const clientSharesObj = JSON.parse(localSharesJson);
+        const hasModeShares = data.mode === 'paper_1994'
+            ? typeof clientSharesObj.share_2 === 'string'
+            : data.mode === 'paper_2025'
+                && Array.from({ length: 8 }, (_, i) =>
+                    typeof clientSharesObj[`group_${i + 1}`] === 'string'
+                ).every(Boolean);
+        if (!hasModeShares) {
+            alert('Your saved shares do not match this authentication mode. Register a new account in the current mode.');
+            return;
+        }
+
+        currentMode = data.mode;
         currentRoundsData = data.rounds;
         currentRoundIndex = 0;
         selectedIndicesPerRound = [[], []];
@@ -121,15 +133,15 @@
         document.getElementById('login-section').classList.add('hidden');
         document.getElementById('challenge-section').classList.remove('hidden');
         
-        renderCurrentRound(data.choice_word);
+        renderCurrentRound();
     }
 
-    async function renderCurrentRound(choiceWord) {
+    async function renderCurrentRound() {
         const grid = document.getElementById('imageGrid');
         grid.innerHTML = '';
         
         document.getElementById('roundTitle').innerText = `Authentication Challenge (Round ${currentRoundIndex + 1} of 2)`;
-        document.getElementById('challengeInstruction').innerText = `Click images revealing your choice word ('${choiceWord}').`;
+        document.getElementById('challengeInstruction').innerText = 'Select the images that reveal your choice word.';
         
         if (currentRoundIndex === 1) {
             document.getElementById('nextRoundBtn').innerText = 'Complete Login';
@@ -140,27 +152,28 @@
         const challenges = currentRoundsData[currentRoundIndex];
         const clientSharesObj = JSON.parse(localStorage.getItem('client_shares_' + activeUserId));
 
-        // Iterate through each challenge image and perform client-side XOR overlay[cite: 7, 11]
+        // Decode each candidate with the matching client-side share.
         for (const item of challenges) {
             const div = document.createElement('div');
             div.className = 'challenge-box';
             
             const canvas = document.createElement('canvas');
-            canvas.width = WIDTH;
-            canvas.height = HEIGHT;
             const ctx = canvas.getContext('2d');
             
             const img = new Image();
             img.src = item.image;
             await new Promise((resolve) => { img.onload = resolve; });
             
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
             ctx.drawImage(img, 0, 0);
             const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const pixels = imgData.data;
             
-            // Match the challenge group to the correct locally stored client share (Share 4)[cite: 4, 11]
             const groupKey = 'group_' + item.group;
-            const shareB64 = clientSharesObj[groupKey];
+            const shareB64 = currentMode === 'paper_1994'
+                ? clientSharesObj.share_2
+                : clientSharesObj[groupKey];
             
             if (shareB64) {
                 const binaryString = atob(shareB64);
@@ -169,11 +182,17 @@
                     shareBytes[i] = binaryString.charCodeAt(i);
                 }
 
-                // Pixel-wise XOR overlay between challenge image and client's Share 4[cite: 7, 11]
+                if (shareBytes.length !== canvas.width * canvas.height) {
+                    throw new Error('Client share dimensions do not match the challenge image.');
+                }
+
                 let pixelIdx = 0;
                 for (let i = 0; i < pixels.length; i += 4) {
-                    const challengePixel = pixels[i]; 
-                    const decodedVal = challengePixel ^ shareBytes[pixelIdx]; 
+                    const challengePixel = pixels[i];
+                    const clientPixel = shareBytes[pixelIdx];
+                    const decodedVal = currentMode === 'paper_1994'
+                        ? Math.max(challengePixel, clientPixel)
+                        : challengePixel ^ clientPixel;
                     
                     pixels[i]     = decodedVal; 
                     pixels[i + 1] = decodedVal; 
@@ -204,7 +223,7 @@
         if (currentRoundIndex === 0) {
             // Move to round 2
             currentRoundIndex++;
-            renderCurrentRound(document.getElementById('challengeInstruction').innerText.match(/'([^']+)'/)[1]);
+            renderCurrentRound();
         } else {
             // Submit both rounds for final server verification
             const response = await fetch('/auth/verify', {
