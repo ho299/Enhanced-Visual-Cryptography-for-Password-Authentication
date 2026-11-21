@@ -1,16 +1,88 @@
-Generated: 11/3/2026
-Actual challenge rounds: 2
-Images per round: [16, 16]
-Expected golden selections per round: [2, 2]
 
-RESULTS
-=======================================================
+======================================================================
+MODE: paper_1994
+======================================================================
+
+Strategy: select_nothing
 {
-    "attack": "Random subset selection",
-    "trials": 1000000,
-    "successes": 1,
-    "failures": 999999,
-    "success_rate_percent": 0.0001,
-    "failure_rate_percent": 99.9999,
-    "average_images_selected": 8.0
+    "trials": 10000,
+    "successes": 0,
+    "success_rate": 0.0,
+    "seconds": 1258.25
 }
+    theoretical match probability (per attempt): 2.328e-10
+    expected successes over 10000 trials: 2.328e-06
+
+Strategy: select_everything
+{
+    "trials": 10000,
+    "successes": 0,
+    "success_rate": 0.0,
+    "seconds": 1313.87
+}
+    theoretical match probability (per attempt): 2.328e-10
+    expected successes over 10000 trials: 2.328e-06
+
+Strategy: uniform_50_50
+{
+    "trials": 10000,
+    "successes": 0,
+    "success_rate": 0.0,
+    "seconds": 1328.07
+}
+    theoretical match probability (per attempt): 2.328e-10
+    expected successes over 10000 trials: 2.328e-06
+
+Strategy: calibrated_guess
+{
+    "trials": 10000,
+    "successes": 0,
+    "success_rate": 0.0,
+    "seconds": 1342.2
+}
+    theoretical match probability (per attempt): 2.328e-10
+    expected successes over 10000 trials: 2.328e-06
+
+======================================================================
+MODE: paper_2025
+======================================================================
+
+Strategy: select_nothing
+{
+    "trials": 10000,
+    "successes": 78,
+    "success_rate": 0.0078,
+    "seconds": 1417.91
+}
+    theoretical match probability (per attempt): 7.206e-03
+    expected successes over 10000 trials: 7.206e+01
+
+Strategy: select_everything
+{
+    "trials": 10000,
+    "successes": 0,
+    "success_rate": 0.0,
+    "seconds": 1462.79
+}
+    theoretical match probability (per attempt): 9.054e-28
+    expected successes over 10000 trials: 9.054e-24
+
+Strategy: uniform_50_50
+{
+    "trials": 10000,
+    "successes": 0,
+    "success_rate": 0.0,
+    "seconds": 1475.23
+}
+    theoretical match probability (per attempt): 2.328e-10
+    expected successes over 10000 trials: 2.328e-06
+
+Strategy: calibrated_guess
+{
+    "trials": 10000,
+    "successes": 2,
+    "success_rate": 0.0002,
+    "seconds": 2351.59
+}
+    theoretical match probability (per attempt): 1.248e-04
+    expected successes over 10000 trials: 1.248e+00
