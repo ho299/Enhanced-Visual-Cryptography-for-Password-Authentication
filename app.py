@@ -15,7 +15,7 @@ import ast
 from flask import Flask, jsonify, request, render_template, redirect, url_for
 
 # -------------------------------------------------------------------------
-# SINGLE LINE MODE SWITCH
+# Default mode; users can switch modes from the UI.
 # -------------------------------------------------------------------------
 CURRENT_MODE = "paper_1994"  # Options: "paper_1994" or "paper_2025"
 # -------------------------------------------------------------------------
@@ -119,6 +119,49 @@ def binaryToShares(binary):
     return np.load(out)
 
 app = Flask(__name__)
+
+
+@app.route('/mode', methods=['GET', 'POST'])
+def mode_switch():
+        global CURRENT_MODE
+        if request.method == 'POST':
+                requested_mode = (request.json or {}).get('mode')
+                if requested_mode not in ("paper_1994", "paper_2025"):
+                        return jsonify({"error": "Mode must be paper_1994 or paper_2025."}), 400
+                CURRENT_MODE = requested_mode
+        return jsonify({"mode": CURRENT_MODE})
+
+
+@app.after_request
+def add_mode_switch_button(response):
+        if response.mimetype == 'text/html':
+                page = response.get_data(as_text=True)
+                switcher = '''<div id="mode-switcher" style="position:fixed;top:12px;right:12px;z-index:9999;background:#fff;padding:8px;border:1px solid #888;border-radius:6px;font:14px sans-serif">
+<span id="current-mode"></span> <button type="button" id="switch-mode">Switch mode</button></div>
+<script>
+(async () => {
+    const label = document.getElementById('current-mode');
+    const button = document.getElementById('switch-mode');
+    const update = async () => {
+        const response = await fetch('/mode');
+        const data = await response.json();
+        label.textContent = data.mode === 'paper_1994' ? '1994 mode' : '2025 mode';
+        button.dataset.mode = data.mode === 'paper_1994' ? 'paper_2025' : 'paper_1994';
+    };
+    button.addEventListener('click', async () => {
+        await fetch('/mode', {method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({mode:button.dataset.mode})});
+        await update();
+    });
+    update();
+})();
+</script>'''
+                if '</body>' in page:
+                        page = page.replace('</body>', switcher + '</body>', 1)
+                else:
+                        page += switcher
+                response.set_data(page)
+        return response
 
 sqlite3.register_adapter(np.ndarray, sharesToBinary)
 sqlite3.register_converter("array", binaryToShares)
