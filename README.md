@@ -5,6 +5,10 @@ ECE50877 - Enhanced Visual Cryptography For Password Authentication
 
 This app will create visual cryptography shares for testing password authentication and usability on humans as well as blocking bad actors.
 
+## Server
+
+Deloyment of the app which is hosted on the Azure Kubernetes Service with HTTPS certificate. Open https://viscryptauth.northcentralus.cloudapp.azure.com in your browser. Register with your assigned User ID and choice word, then signin.
+
 ## Run the application in a browser
 
 Install Python, then from the repository directory run:
