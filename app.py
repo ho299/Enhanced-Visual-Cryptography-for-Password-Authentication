@@ -17,7 +17,7 @@ from flask import Flask, jsonify, request, render_template, redirect, url_for
 # -------------------------------------------------------------------------
 # SINGLE LINE MODE SWITCH
 # -------------------------------------------------------------------------
-CURRENT_MODE = "paper_2025"  # Options: "paper_1994" or "paper_2025"
+CURRENT_MODE = "paper_1994"  # Options: "paper_1994" or "paper_2025"
 # -------------------------------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -37,9 +37,38 @@ sqliteHandler.execute("""
         expected_patterns TEXT,
         timeToClick INTEGER,
         timeToTypeIn INTEGER,
+        click_started_at INTEGER,
+        type_started_at INTEGER,
         sharePercentage INTEGER
     )
 """)
+
+# Add start-time columns for databases created before authentication times were
+# stored as histories.
+sqliteHandler.execute("PRAGMA table_info(users)")
+existing_columns = {row[1] for row in sqliteHandler.fetchall()}
+for column in ("click_started_at", "type_started_at"):
+    if column not in existing_columns:
+        sqliteHandler.execute(f"ALTER TABLE users ADD COLUMN {column} INTEGER")
+conn.commit()
+
+
+def append_auth_time(column, user_id, elapsed_time):
+    cursor = conn.cursor()
+    cursor.execute(f"SELECT {column} FROM users WHERE user_id = ?", (user_id,))
+    stored_times = cursor.fetchone()[0]
+    try:
+        times = json.loads(stored_times) if stored_times else []
+        if not isinstance(times, list):
+            times = [times]
+    except (json.JSONDecodeError, TypeError):
+        times = [stored_times] if stored_times is not None else []
+    times.append(int(elapsed_time))
+    cursor.execute(
+        f"UPDATE users SET {column} = ? WHERE user_id = ?",
+        (json.dumps(times), user_id)
+    )
+    conn.commit()
 
 def load_user_store(db_connection):
     cursor = db_connection.cursor()
@@ -277,7 +306,19 @@ def auth_challenge():
             rounds_challenges.append(round_challenges)
             expected_patterns.append(round_expected)
 
-        sqliteHandler.execute("UPDATE users SET expected_patterns = ? WHERE user_id = ?", (json.dumps(expected_patterns), user_id))
+        sqliteHandler.execute(
+            "UPDATE users SET expected_patterns = ? WHERE user_id = ?",
+            (json.dumps(expected_patterns), user_id)
+        )
+
+        # Record starting time for authentication
+        millis = time.time_ns() // 1_000_000
+
+        sqliteHandler.execute(
+            "UPDATE users SET click_started_at = ? WHERE user_id = ?",
+            (millis, user_id)
+        )
+
         conn.commit()
 
         return jsonify({
@@ -334,7 +375,8 @@ def auth_challenge():
     millis = time.time_ns() // 1_000_000
     updateTimestamp = (millis, user_id)
     sqliteHandler.execute("UPDATE users SET expected_patterns = ? WHERE user_id = ?",updateUser)
-    sqliteHandler.execute("UPDATE users SET timeToClick = ? WHERE user_id = ?",updateTimestamp)
+    sqliteHandler.execute("UPDATE users SET click_started_at = ? WHERE user_id = ?", updateTimestamp)
+    conn.commit()
 
     # USER_STORE[user_id]["expected_patterns"] = expected_patterns
     
@@ -361,9 +403,10 @@ def verify():
         if set(sub) != set(exp):
             match = False
             break
-    millis = (time.time_ns() // 1_000_000) - USER_STORE[user_id].get("timeToClick", 0)
-    updateTimestamp = (millis, user_id)
-    sqliteHandler.execute("UPDATE users SET timeToClick = ? WHERE user_id = ?",updateTimestamp)
+    end_time = time.time_ns() // 1_000_000
+    start_time = USER_STORE[user_id].get("click_started_at", 0) or 0
+    elapsed_time = end_time - start_time
+    append_auth_time("timeToClick", user_id, elapsed_time)
     if match:
         return jsonify({"status": "success", "message": "Authentication granted successfully!"})
     else:
@@ -472,7 +515,8 @@ def auth_challenge2():
     millis = time.time_ns() // 1_000_000
     updateTimestamp = (millis, user_id)
     sqliteHandler.execute("UPDATE users SET inputted_text = ? WHERE user_id = ?",updateUser)
-    sqliteHandler.execute("UPDATE users SET timeToTypeIn = ? WHERE user_id = ?",updateTimestamp)
+    sqliteHandler.execute("UPDATE users SET type_started_at = ? WHERE user_id = ?", updateTimestamp)
+    conn.commit()
     print({
         "rounds": rounds_challenges,
         "choice_word": choice_word
@@ -505,9 +549,10 @@ def verify2():
     match = True
     if submitted_text != converted_expected:
         match = False
-    millis = (time.time_ns() // 1_000_000) - USER_STORE[user_id].get("timeToTypeIn", 0)
-    updateTimestamp = (millis, user_id)
-    sqliteHandler.execute("UPDATE users SET timeToTypeIn = ? WHERE user_id = ?",updateTimestamp)
+    end_time = time.time_ns() // 1_000_000
+    start_time = USER_STORE[user_id].get("type_started_at", 0) or 0
+    elapsed_time = end_time - start_time
+    append_auth_time("timeToTypeIn", user_id, elapsed_time)
     if match:
         return jsonify({"status": "success", "message": "Authentication granted successfully!"})
     else:
