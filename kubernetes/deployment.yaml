@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evc-auth
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: evc-auth
+  template:
+    metadata:
+      labels:
+        app: evc-auth
+    spec:
+      containers:
+        - name: evc-auth
+          image: viscryptauth.azurecr.io/evc-auth:test
+          ports:
+            - containerPort: 5000
+          volumeMounts:
+            - name: db-data
+              mountPath: /app/backend/db
+      volumes:
+        - name: db-data
+          persistentVolumeClaim:
+            claimName: evc-auth-db
