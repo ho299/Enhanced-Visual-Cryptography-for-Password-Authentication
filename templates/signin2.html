@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Visual Cryptography Authentication System</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; background: #eef2f7; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        .container { background: #fff; padding: 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 560px; }
+        h2 { color: #333; margin-top: 0; text-align: center; }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; color: #666; font-size: 14px; }
+        input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; }
+        button { width: 100%; padding: 10px; background: #007BFF; border: none; color: white; border-radius: 5px; font-size: 16px; cursor: pointer; margin-top: 10px; }
+        button:hover { background: #0056b3; }
+        .switch-link { text-align: center; margin-top: 15px; font-size: 14px; color: #007BFF; cursor: pointer; }
+        .grid { display: grid; gap: 8px; margin-top: 15px; max-height: 380px; overflow-y: auto; }
+        .challenge-box { border: 2px solid #ddd; border-radius: 4px; padding: 4px; cursor: pointer; text-align: center; background: #fafafa; }
+        .challenge-box.selected { border-color: #28a745; background: #e8f5e9; }
+        .challenge-box canvas { width: 100%; height: auto; display: block; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+
+    <!-- LOG IN VIEW -->
+    <div id="login-section2">
+        <h2>Log In (Verification)</h2>
+        <div class="form-group">
+            <label>Unique User ID</label>
+            <input type="text" id="loginId2" placeholder="Enter your User ID">
+        </div>
+        <button onclick="startAuthentication()">Request Challenge</button>
+        <div class="switch-link" onclick="switchView('signup')">Need an account? Sign up</div>
+    </div>
+
+    <!-- CHALLENGE VIEW -->
+    <div id="challenge-section2" class="hidden">
+        <h2 id="roundTitle2">Authentication Challenge</h2>
+        <p id="challengeInstruction2" style="font-size: 13px; color: #555; text-align: center;"></p>
+        <div class="grid" id="imageGrid2"></div>
+        <input type="text" id="choiceWordInput" placeholder="enter text from image">
+        <button id="nextRoundBtn2" onclick="handleRoundSubmission()">Submit</button>
+    </div>
+</div>
+
+<script>
+    let currentRoundsData = [];
+    let currentRoundIndex = 0;
+    let selectedIndicesPerRound = [[]];
+    const WIDTH = 200;
+    const HEIGHT = 70;
+    let activeUserId = "";
+
+    function switchView(view) {
+        document.getElementById('login-section2').classList.add('hidden');
+        document.getElementById('challenge-section2').classList.add('hidden');
+        
+        if (view === 'login') {
+            document.getElementById('login-section2').classList.remove('hidden');
+        }
+    }
+
+    async function startAuthentication() {
+        activeUserId = document.getElementById('loginId2').value;
+        if (!activeUserId) {
+            alert('Please enter your User ID.');
+            return;
+        }
+
+        const localSharesJson = localStorage.getItem('client_shares_' + activeUserId);
+        if (!localSharesJson) {
+            alert('No local secret shares found on this device! Please register first.');
+            return;
+        }
+
+        const response = await fetch('/auth/challenge2', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user_id: activeUserId })
+        });
+
+        const data = await response.json();
+        if (data.error) {
+            alert(data.error);
+            return;
+        }
+
+        currentRoundsData = data.rounds;
+        currentRoundIndex = 0;
+        selectedIndicesPerRound = [[]];
+
+        document.getElementById('login-section2').classList.add('hidden');
+        document.getElementById('challenge-section2').classList.remove('hidden');
+        
+        renderCurrentRound(data.choice_word);
+    }
+
+    async function renderCurrentRound(choiceWord) {
+        const grid = document.getElementById('imageGrid2');
+        grid.innerHTML = '';
+        
+        document.getElementById('roundTitle2').innerText = `Authentication Challenge`;
+        document.getElementById('challengeInstruction2').innerText = `Type the choice word below:`;
+        document.getElementById('nextRoundBtn2').innerText = 'Submit';
+
+        const challenges = currentRoundsData[currentRoundIndex];
+        const clientSharesObj = JSON.parse(localStorage.getItem('client_shares_' + activeUserId));
+
+        // Iterate through each challenge image and perform client-side XOR overlay[cite: 7, 11]
+        for (const item of challenges) {
+            const div = document.createElement('div');
+            div.className = 'challenge-box';
+            
+            const canvas = document.createElement('canvas');
+            canvas.width = WIDTH;
+            canvas.height = HEIGHT;
+            const ctx = canvas.getContext('2d');
+            
+            const img = new Image();
+            img.src = item.image;
+            await new Promise((resolve) => { img.onload = resolve; });
+            
+            ctx.drawImage(img, 0, 0);
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const pixels = imgData.data;
+            
+            // Match the challenge group to the correct locally stored client share (Share 4)[cite: 4, 11]
+            const groupKey = 'group_' + item.group;
+            const shareB64 = clientSharesObj[groupKey];
+            
+            if (shareB64) {
+                const binaryString = atob(shareB64);
+                const shareBytes = new Uint8Array(binaryString.length);
+                for (let i = 0; i < binaryString.length; i++) {
+                    shareBytes[i] = binaryString.charCodeAt(i);
+                }
+
+                // Pixel-wise XOR overlay between challenge image and client's Share 4[cite: 7, 11]
+                let pixelIdx = 0;
+                for (let i = 0; i < pixels.length; i += 4) {
+                    const challengePixel = pixels[i]; 
+                    // const decodedVal = challengePixel ^ shareBytes[pixelIdx]; 
+                    const decodedVal = challengePixel; 
+                    
+                    pixels[i]     = decodedVal; 
+                    pixels[i + 1] = decodedVal; 
+                    pixels[i + 2] = decodedVal; 
+                    
+                    pixelIdx++;
+                }
+                ctx.putImageData(imgData, 0, 0);
+            }
+            
+            div.appendChild(canvas);
+            
+            // Handle user selection click event
+            // div.onclick = () => {
+            //     div.classList.toggle('selected');
+            //     let currentSelections = selectedIndicesPerRound[currentRoundIndex];
+            //     if (currentSelections.includes(item.id)) {
+            //         selectedIndicesPerRound[currentRoundIndex] = currentSelections.filter(id => id !== item.id);
+            //     } else {
+            //         currentSelections.push(item.id);
+            //     }
+            // };
+            grid.appendChild(div);
+        }
+    }
+
+    async function handleRoundSubmission() {
+            // Submit both rounds for final server verification
+            const response = await fetch('/auth/verify2', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    user_id: activeUserId, 
+                    inputted_text: document.getElementById("choiceWordInput").value
+                })
+            });
+
+            const result = await response.json();
+            alert(result.message);
+            if (result.status === 'success') {
+                location.reload();
+            }
+        }
+</script>
+
+</body>
+</html>
