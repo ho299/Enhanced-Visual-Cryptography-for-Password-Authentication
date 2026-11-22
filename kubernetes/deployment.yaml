@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: evc-auth
-          image: viscryptauth.azurecr.io/evc-auth:test
+          image: viscryptauth.azurecr.io/evc-auth:1.0
           ports:
             - containerPort: 5000
           volumeMounts:
