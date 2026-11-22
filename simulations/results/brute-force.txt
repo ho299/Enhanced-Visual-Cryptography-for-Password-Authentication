@@ -33,16 +33,6 @@ Strategy: uniform_50_50
     theoretical match probability (per attempt): 2.328e-10
     expected successes over 10000 trials: 2.328e-06
 
-Strategy: calibrated_guess
-{
-    "trials": 10000,
-    "successes": 0,
-    "success_rate": 0.0,
-    "seconds": 1342.2
-}
-    theoretical match probability (per attempt): 2.328e-10
-    expected successes over 10000 trials: 2.328e-06
-
 ======================================================================
 MODE: paper_2025
 ======================================================================
@@ -77,12 +67,8 @@ Strategy: uniform_50_50
     theoretical match probability (per attempt): 2.328e-10
     expected successes over 10000 trials: 2.328e-06
 
-Strategy: calibrated_guess
-{
-    "trials": 10000,
-    "successes": 2,
-    "success_rate": 0.0002,
-    "seconds": 2351.59
-}
-    theoretical match probability (per attempt): 1.248e-04
-    expected successes over 10000 trials: 1.248e+00
+If 0 golden share output is removed:
+Strategy	Probability per attempt
+Select nothing	0
+Select everything	1.0812e-27
+Uniform 50/50	2.3283e-10
