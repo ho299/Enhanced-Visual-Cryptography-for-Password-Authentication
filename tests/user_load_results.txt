@@ -1,0 +1,19 @@
+
+TABLE 1: 1994 vs 2025
+Metric                          1994       2025       2025 / 1994
+------------------------------  ---------  ---------  -----------
+Register: generate + save (ms)  36.0       46.4       1.29x      
+  DB save only (ms)             4.53       9.38       2.07x      
+Challenge (ms)                  121.1      98.3       0.81x      
+Verify (ms)                     23.1       59.1       2.56x      
+Server storage per user         438.06 KB  1.47 MB    3.43x      
+DB file per user                442.30 KB  1.48 MB    3.42x      
+Client payload at register      73.00 KB   146.03 KB  2.00x      
+
+TABLE 2: Scalability (users)
+Users  Register ms 1994  Register ms 2025  DB size 1994  DB size 2025  Auth ms 1994  Authms 2025
+-----  ----------------  ----------------  ------------  ------------  ------------  ------------
+10     61.5              45.7              4.74 MB       16.18 MB      236.1         155.3       
+50     37.4              53.3              21.93 MB      74.96 MB      102.5         166.2       
+100    34.1              46.6              43.41 MB      148.45 MB     102.5         166.8       
+200    33.9              43.7              86.39 MB      295.43 MB     135.6         141.3       
