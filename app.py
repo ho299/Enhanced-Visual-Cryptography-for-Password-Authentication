@@ -30,7 +30,7 @@ sqliteHandler.execute("""
     CREATE TABLE IF NOT EXISTS users (
         user_id TEXT unique not null,
         name TEXT not null,
-        email TEXT unique,
+        email TEXT,
         choice_word TEXT,
         inputted_text TEXT,
         server_shares array,
@@ -481,6 +481,170 @@ def auth_challenge2():
     random_letters = ''.join(secrets.choice(allowed_letters) for _ in range(8))
     choice_word = random_letters
     # Create target image containing the user's choice word
+
+    rounds_challenges = []
+    expected_patterns = []
+
+    # ==================== PAPER 1994 MODE ====================
+    if CURRENT_MODE == "paper_1994":
+        img = Image.new('L', (WIDTH, HEIGHT), color=255)
+        d = ImageDraw.Draw(img)
+        try:
+            font = ImageFont.truetype("arial.ttf", 22)
+        except IOError:
+            font = ImageFont.load_default()
+        d.text((45, 20), choice_word, fill=0, font=font)
+        
+        target_arr = np.array(img, dtype=np.uint8)
+        binary_target = np.where(target_arr < 128, 1, 0).astype(np.uint8)
+        
+        # Naor-Shamir (2,2) 2x2 subpixel expansion
+        h, w = binary_target.shape
+        s1 = np.zeros((h * 2, w * 2), dtype=np.uint8)
+        s2 = np.zeros((h * 2, w * 2), dtype=np.uint8)
+        pattern_a = np.array([[255, 0], [0, 255]], dtype=np.uint8)
+        pattern_b = np.array([[0, 255], [255, 0]], dtype=np.uint8)
+
+        for r in range(h):
+            for c in range(w):
+                pixel = binary_target[r, c]
+                pat = pattern_a if random.random() < 0.5 else pattern_b
+                s1[r*2:r*2+2, c*2:c*2+2] = pat
+                s2[r*2:r*2+2, c*2:c*2+2] = pat if pixel == 0 else 255 - pat
+        
+        for round_idx in range(1,2):
+            round_challenges = []
+            round_expected = []
+            challenge_counter = 0
+            
+            for i in range(1, 2):
+                # Create decoy shares vs the correct combination (bitwise OR / maximum superposition)
+                decoy_arr = np.random.randint(0, 256, s1.shape, dtype=np.uint8)
+                correct_arr = s1
+                
+                candidates = [
+                    ("golden", [correct_arr])
+                ]
+                chosen_combinations = random.choices(candidates, k=2)
+                
+                for cand_type, cand_shares in chosen_combinations:
+                    c_arr = cand_shares[0]
+                    if cand_type == "golden":
+                        round_expected.append(challenge_counter)
+                    
+                    img_out = Image.fromarray(c_arr, mode='L')
+                    buffered = io.BytesIO()
+                    img_out.save(buffered, format="PNG")
+                    img_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+                    
+                    round_challenges.append({
+                        "id": challenge_counter,
+                        "group": i,
+                        "image": f"data:image/png;base64,{img_b64}"
+                    })
+                    challenge_counter += 1
+                    
+            rounds_challenges.append(round_challenges)
+            expected_patterns.append(round_expected)
+
+        updateUser = (choice_word, user_id)
+        millis = time.time_ns() // 1_000_000
+        updateTimestamp = (millis, user_id)
+        sqliteHandler.execute("UPDATE users SET inputted_text = ? WHERE user_id = ?",updateUser)
+        sqliteHandler.execute("UPDATE users SET type_started_at = ? WHERE user_id = ?", updateTimestamp)
+        conn.commit()
+        print({
+            "rounds": rounds_challenges,
+            "choice_word": choice_word
+        })
+
+    # ==================== PAPER 2025 MODE ====================
+    img = Image.new('L', (WIDTH, HEIGHT), color=180)
+    d = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("arial.ttf", 22)
+    except IOError:
+        font = ImageFont.load_default()
+    
+    d.text((45, 20), choice_word, fill=80, font=font)
+    target_arr = np.array(img, dtype=np.uint8)
+    
+    # Add noise and scanlines for OCR resistance[cite: 6]
+    noise = np.random.randint(-30, 30, (HEIGHT, WIDTH), dtype=np.int16)
+    target_noisy = np.clip(target_arr.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+    target_noisy[::2, :] = np.clip(target_noisy[::2, :] * 0.9, 0, 255)
+
+    server_shares = {}
+
+    # Generate shares across 8 independent groups[cite: 4]
+    for i in range(1, 2):
+        s1 = np.random.randint(0, 256, (HEIGHT, WIDTH), dtype=np.uint8)
+        s2 = np.random.randint(0, 256, (HEIGHT, WIDTH), dtype=np.uint8)
+        s3 = np.random.randint(0, 256, (HEIGHT, WIDTH), dtype=np.uint8)
+        # Target = s1 ^ s2 ^ s3 ^ s4  ==>  s4 = Target ^ s1 ^ s2 ^ s3
+        s4 = np.bitwise_xor(target_noisy, np.bitwise_xor(s1, np.bitwise_xor(s3, s2)))
+        server_shares[f"group_{i}"] = {"s1": s1, "s2": s2, "s3": s3, "s4":s4}
+
+    rounds_challenges = []
+    expected_patterns = []
+    def get_candidates2(g):
+        s1, s2, s3, s4 = g["s1"], g["s2"], g["s3"], g["s4"]
+        return [
+            ("golden", [s1, s2, s3, s4])  # The winning combination[cite: 23]
+        ]
+
+    for round_idx in range(1,2):
+        round_challenges = []
+        round_expected = []
+        challenge_counter = 0
+        
+        for i in range(1,2):
+            g = server_shares[f"group_{i}"]
+            candidates = get_candidates2(g)
+            # Pick 2 random combinations per group per round (8 groups * 2 = 16 images)[cite: 6]
+            chosen_combinations = candidates
+            
+            for cand_type, cand_shares in chosen_combinations:
+                c_arr = cand_shares[0].copy()
+                for s in cand_shares[1:]:
+                    c_arr = np.bitwise_xor(c_arr, s)
+                
+                # If it's the golden combination, record its index as the expected correct answer
+                if cand_type == "golden":
+                    round_expected.append(challenge_counter)
+                
+                img_out = Image.fromarray(c_arr, mode='L')
+                buffered = io.BytesIO()
+                img_out.save(buffered, format="PNG")
+                img_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+                
+                round_challenges.append({
+                    "id": challenge_counter,
+                    "group": i,
+                    "image": f"data:image/png;base64,{img_b64}"
+                })
+                challenge_counter += 1
+            print(i)
+                
+        rounds_challenges.append(round_challenges)
+        expected_patterns.append(round_expected)
+    updateUser = (choice_word, user_id)
+    millis = time.time_ns() // 1_000_000
+    updateTimestamp = (millis, user_id)
+    sqliteHandler.execute("UPDATE users SET inputted_text = ? WHERE user_id = ?",updateUser)
+    sqliteHandler.execute("UPDATE users SET type_started_at = ? WHERE user_id = ?", updateTimestamp)
+    conn.commit()
+    print({
+        "rounds": rounds_challenges,
+        "choice_word": choice_word
+    })
+    # USER_STORE[user_id]["expected_patterns"] = expected_patterns
+    return jsonify({
+        "mode": CURRENT_MODE,
+        "rounds": rounds_challenges
+    })
+
+    #old
     img = Image.new('L', (WIDTH, HEIGHT), color=180)
     d = ImageDraw.Draw(img)
     try:
